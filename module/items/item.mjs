@@ -5001,7 +5001,7 @@ export class FFXIVItem extends Item {
       baseFlavor += ` (${game.i18n.localize("FFXIV.Chat.AutoCriticalDamageFromHit")})`;
     else if (autoFromHit)
       baseFlavor += ` (${game.i18n.localize("FFXIV.Chat.AutoDamageFromHit")})`;
-    return this._getAbilityRollFlavor(baseFlavor);
+    return baseFlavor;
   }
 
   _getDirectRollFlavor({
@@ -5026,7 +5026,7 @@ export class FFXIVItem extends Item {
       flavor += ` (${game.i18n.localize(
         "FFXIV.Chat.AutoDamageFromHit",
       )})`;
-    return this._getAbilityRollFlavor(flavor);
+    return flavor;
   }
 
   _getAbilityRollFlavor(roll) {
