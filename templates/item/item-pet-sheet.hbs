@@ -104,7 +104,7 @@
           <label for="system.check" class="resource-label">{{ localize "FFXIV.Abilities.Check" }}</label>
           <div class="resource-content flexrow flex-center flex-between">
             <select class="ffxiv-text-center" name="system.check">
-              <option value="{{localize "FFXIV.None"}}">{{localize "FFXIV.None"}}</option>
+              <option value="FFXIV.None">{{localize "FFXIV.None"}}</option>
               {{#each this.config.attributes as |a| }}
                 <option value="{{a.label}}"
                         {{#if (eq a.label ../item.system.check) }}

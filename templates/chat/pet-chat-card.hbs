@@ -27,9 +27,9 @@
           <strong>{{ localize "FFXIV.Abilities.Range" }}:</strong> {{pet.system.pet_ability.range}}
         </div>
       {{/if}}
-      {{#if (and (not (eq pet.system.pet_ability.check "None")) eq pet.system.check) }}
+      {{#if (and (not (eq pet.system.pet_ability.check "FFXIV.None")) (not (eq pet.system.pet_ability.check "None")) (not (eq pet.system.pet_ability.check "Aucun")) (not (eq pet.system.pet_ability.check ""))) }}
         <div class="effect">
-          <strong>{{ localize "FFXIV.Abilities.Check" }}:</strong> {{localize pet.system.check}}
+          <strong>{{ localize "FFXIV.Abilities.Check" }}:</strong> {{localize pet.system.pet_ability.check}}
         </div>
       {{/if}}
       {{#if pet.system.pet_ability.challenge }}

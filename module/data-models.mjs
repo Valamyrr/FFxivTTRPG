@@ -16,7 +16,7 @@ function buildAbilityFields() {
     check: new fields.StringField({
       required: false,
       blank: true,
-      initial: "None",
+      initial: "FFXIV.None",
     }),
     challenge: new fields.StringField({
       required: false,

@@ -2495,9 +2495,9 @@ export class FFXIVItem extends Item {
     await createChatMessage({
       user,
       speaker,
-      flavor: this._hasCheck()
+      flavor: this._getAbilityRollFlavor(this._hasCheck()
         ? game.i18n.localize("FFXIV.Abilities.Check")
-        : game.i18n.format("FFXIV.Abilities.HitRoll"),
+        : game.i18n.format("FFXIV.Abilities.HitRoll")),
       rolls: [roll, baseResult?.roll, directHitResult?.roll].filter(Boolean),
       content: `${rollHTML.html()} ${isInterrupted || resolution ? "" : extraButtons}`,
       flags: resolution ? { ffxiv: { damageResolution: resolution } } : {},
@@ -2797,7 +2797,7 @@ export class FFXIVItem extends Item {
       user,
       speaker,
       rolls: [roll],
-      flavor: bonus.name,
+      flavor: this._getAbilityRollFlavor(bonus.name),
       content: `${rollHTML.html()} ${this._getApplyButton(roll.result)}`,
     });
   }
@@ -2899,7 +2899,7 @@ export class FFXIVItem extends Item {
       user: game.user.id,
       speaker,
       rolls: [roll],
-      flavor: branch.name,
+      flavor: this._getAbilityRollFlavor(branch.name),
       content: `${rollHTML.html()} ${this._getApplyButton(roll.result)}`,
     });
   }
@@ -3181,7 +3181,9 @@ export class FFXIVItem extends Item {
       user: user,
       speaker: speaker,
       rolls: [roll],
-      flavor: game.i18n.format("FFXIV.Abilities.CriticalHitRoll"),
+      flavor: this._getAbilityRollFlavor(
+        game.i18n.format("FFXIV.Abilities.CriticalHitRoll"),
+      ),
       content: `${rollHTML.html()} ${this._getApplyButton(roll.result)}`,
     });
   }
@@ -3407,7 +3409,9 @@ export class FFXIVItem extends Item {
       user: user,
       speaker: speaker,
       rolls: [roll],
-      flavor: game.i18n.format("FFXIV.Abilities.BaseEffectRoll"),
+      flavor: this._getAbilityRollFlavor(
+        game.i18n.format("FFXIV.Abilities.BaseEffectRoll"),
+      ),
       content: `${rollHTML.html()} ${this._getApplyButton(roll.result)}`,
     });
   }
@@ -4992,12 +4996,12 @@ export class FFXIVItem extends Item {
   }
 
   _getBaseRollFlavor({ critical = false, autoFromHit = false } = {}) {
-    const baseFlavor = game.i18n.format("FFXIV.Abilities.BaseEffectRoll");
+    let baseFlavor = game.i18n.format("FFXIV.Abilities.BaseEffectRoll");
     if (critical)
-      return `${baseFlavor} (${game.i18n.localize("FFXIV.Chat.AutoCriticalDamageFromHit")})`;
-    if (autoFromHit)
-      return `${baseFlavor} (${game.i18n.localize("FFXIV.Chat.AutoDamageFromHit")})`;
-    return baseFlavor;
+      baseFlavor += ` (${game.i18n.localize("FFXIV.Chat.AutoCriticalDamageFromHit")})`;
+    else if (autoFromHit)
+      baseFlavor += ` (${game.i18n.localize("FFXIV.Chat.AutoDamageFromHit")})`;
+    return this._getAbilityRollFlavor(baseFlavor);
   }
 
   _getDirectRollFlavor({
@@ -5013,15 +5017,23 @@ export class FFXIVItem extends Item {
     const prefix = directHitOption
       ? `${directHitOption.flavorLabel || directHitOption.name} `
       : "";
+    let flavor = `${prefix}${baseFlavor}`;
     if (critical)
-      return `${prefix}${baseFlavor} (${game.i18n.localize(
+      flavor += ` (${game.i18n.localize(
         "FFXIV.Chat.AutoCriticalDamageFromHit",
       )})`;
-    if (autoFromHit)
-      return `${prefix}${baseFlavor} (${game.i18n.localize(
+    else if (autoFromHit)
+      flavor += ` (${game.i18n.localize(
         "FFXIV.Chat.AutoDamageFromHit",
       )})`;
-    return `${prefix}${baseFlavor}`;
+    return this._getAbilityRollFlavor(flavor);
+  }
+
+  _getAbilityRollFlavor(roll) {
+    return game.i18n.format("FFXIV.Abilities.RollFlavor", {
+      name: this.name,
+      roll,
+    });
   }
 
   async _getCriticalDirectFormula(rollData = this.getRollData(), options = {}) {

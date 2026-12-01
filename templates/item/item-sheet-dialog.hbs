@@ -67,7 +67,7 @@
               <strong>{{ localize "FFXIV.Abilities.MarkerEffect" }}:</strong> {{{enriched.marker_effect}}}
             </div>
           {{/if}}
-          {{#if (and (not (eq item.system.check "None")) (not (eq item.system.check ""))) }}
+          {{#if (and (not (eq item.system.check "FFXIV.None")) (not (eq item.system.check "None")) (not (eq item.system.check "Aucun")) (not (eq item.system.check ""))) }}
             <div class="effect">
               <strong>{{ localize "FFXIV.Abilities.Check" }}:</strong> {{localize item.system.check}}
             </div>

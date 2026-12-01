@@ -90,15 +90,23 @@ export function renderAbilityApplications(applications, { pending = false } = {}
   const escape = foundry.utils.escapeHTML;
   let content = "";
   for (const result of applications) {
-    const summaryKey = result.kind === "effects"
+    let summaryKey = result.kind === "effects"
       ? (result.undone ? "FFXIV.Chat.ActiveEffectsUndoneTo" : "FFXIV.Chat.ActiveEffectsAppliedTo")
       : result.kind === "heal"
         ? (result.undone ? "FFXIV.Chat.HealingUndoneTo" : "FFXIV.Chat.HealingAppliedTo")
         : (result.undone ? "FFXIV.Chat.DamageUndoneTo" : "FFXIV.Chat.DamageAppliedTo");
+    const baseDamage = Number(result.baseDamage);
+    const resolvedDamage = Number(result.resolvedDamage);
+    const adjusted = result.kind === "damage" && !result.undone &&
+      Number.isFinite(baseDamage) && Number.isFinite(resolvedDamage) && baseDamage !== resolvedDamage;
+    if (adjusted) summaryKey = "FFXIV.Chat.DamageAppliedToAdjusted";
+    const adjustment = resolvedDamage - baseDamage;
     const summary = game.i18n.format(
       summaryKey,
       {
         amount: result.kind === "heal" ? result.resolvedHealing : result.resolvedDamage,
+        base: result.baseDamage,
+        modifier: adjustment < 0 ? `- ${Math.abs(adjustment)}` : `+ ${adjustment}`,
         target: escape(result.name),
       },
     );

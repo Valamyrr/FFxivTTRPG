@@ -30,7 +30,151 @@ const LEGACY_COMBO_MIGRATION_FLAGS = [
 ];
 const COMBO_MIGRATION_FLAG = "flags.ffxiv.comboFromMigration22";
 const ITEM_LEVEL_TYPES = new Set(["consumable", "gear", "augment", "job"]);
-const ITEM_DATA_MIGRATION_VERSION = "23";
+const ITEM_DATA_MIGRATION_VERSION = "24";
+const NONE_CHECK_VALUES = new Set(["", "None", "Aucun", "FFXIV.None"]);
+
+function isNewWorld() {
+  if (game.data?.firstLaunch) return true;
+  return Number(game.world?.playtime) === 0 && !game.items.size && !game.actors.size;
+}
+
+function getCanonicalCheckValue(value) {
+  const normalized = String(value ?? "").trim();
+  return NONE_CHECK_VALUES.has(normalized) ? "FFXIV.None" : value;
+}
+
+function normalizeCheckValue(system) {
+  if (!system || !Object.hasOwn(system, "check")) return false;
+  const check = getCanonicalCheckValue(system.check);
+  if (check === system.check) return false;
+  system.check = check;
+  return true;
+}
+
+function getGrantValues(grants) {
+  if (Array.isArray(grants)) return grants;
+  return grants && typeof grants === "object" ? Object.values(grants) : [];
+}
+
+function normalizeItemSourceChecks(itemSource) {
+  if (!itemSource || typeof itemSource !== "object") return false;
+  let changed = normalizeCheckValue(itemSource.system);
+  for (const grant of getGrantValues(itemSource.system?.ability_grants)) {
+    changed = normalizeItemSourceChecks(grant?.item) || changed;
+  }
+  for (const grant of getGrantValues(itemSource.system?.pet_grants)) {
+    changed = normalizeActorSourceChecks(grant?.actor) || changed;
+  }
+  return changed;
+}
+
+function normalizeActorSourceChecks(actorSource) {
+  if (!actorSource || typeof actorSource !== "object") return false;
+  let changed = normalizeCheckValue(actorSource.system?.pet_ability);
+  for (const item of actorSource.items ?? []) {
+    changed = normalizeItemSourceChecks(item) || changed;
+  }
+  return changed;
+}
+
+function getMutableSource(document) {
+  return document?.toObject
+    ? document.toObject(false)
+    : foundry.utils.deepClone(document);
+}
+
+function getItemCheckMigrationPatch(item) {
+  const source = getMutableSource(item);
+  const before = Object.fromEntries(["check", "ability_grants", "pet_grants"].map(
+    (key) => [key, JSON.stringify(source.system?.[key])],
+  ));
+  if (!normalizeItemSourceChecks(source)) return null;
+
+  const patch = {};
+  for (const key of Object.keys(before)) {
+    if (before[key] !== JSON.stringify(source.system?.[key]))
+      patch[`system.${key}`] = source.system[key];
+  }
+  return patch;
+}
+
+function getActorCheckMigrationPatch(actor) {
+  const source = getMutableSource(actor);
+  const check = source.system?.pet_ability?.check;
+  const items = JSON.stringify(source.items);
+  if (!normalizeActorSourceChecks(source)) return null;
+
+  const patch = {};
+  if (check !== source.system?.pet_ability?.check)
+    patch["system.pet_ability.check"] = source.system.pet_ability.check;
+  if (items !== JSON.stringify(source.items)) patch.items = source.items;
+  return patch;
+}
+
+function getCheckMigrationUpdates(documents, getPatch) {
+  return Array.from(documents).flatMap((document) => {
+    const patch = getPatch(document);
+    return patch ? [{ _id: document.id, ...patch }] : [];
+  });
+}
+
+async function migrateCompendiumCheckValues(packs, getPatch) {
+  let updated = 0;
+  for (const pack of packs) {
+    const updates = getCheckMigrationUpdates(
+      await pack.getDocuments(),
+      getPatch,
+    );
+    if (!updates.length) continue;
+    await withCompendiumUnlocked(pack, () =>
+      pack.documentClass.updateDocuments(updates, {
+        pack: pack.collection,
+        render: false,
+      }),
+    );
+    updated += updates.length;
+  }
+  return updated;
+}
+
+async function migrateCanonicalCheckValues() {
+  const worldUpdates = getCheckMigrationUpdates(
+    game.items,
+    getItemCheckMigrationPatch,
+  );
+  if (worldUpdates.length)
+    await Item.updateDocuments(worldUpdates, { render: false });
+
+  let updatedActorItems = 0;
+  for (const actor of game.actors) {
+    const source = actor.toObject(false);
+    if (normalizeCheckValue(source.system?.pet_ability)) {
+      await actor.update({
+        "system.pet_ability.check": source.system.pet_ability.check,
+      }, { render: false });
+    }
+    const updates = getCheckMigrationUpdates(
+      actor.items,
+      getItemCheckMigrationPatch,
+    );
+    if (!updates.length) continue;
+    await actor.updateEmbeddedDocuments("Item", updates, { render: false });
+    updatedActorItems += updates.length;
+  }
+
+  return {
+    updatedWorldItems: worldUpdates.length,
+    updatedActorItems,
+    updatedCompendiumItems: await migrateCompendiumCheckValues(
+      getItemCompendiumPacks(),
+      getItemCheckMigrationPatch,
+    ),
+    updatedActorCompendiumDocuments: await migrateCompendiumCheckValues(
+      getActorCompendiumPacks(),
+      getActorCheckMigrationPatch,
+    ),
+  };
+}
 
 function getCanonicalizedTagUpdate(tags) {
   if (!Array.isArray(tags)) return null;
@@ -335,6 +479,15 @@ export async function migrateItemDataStructure({ force = false } = {}) {
 
 async function _migrateItemDataStructureInternal({ force = false } = {}) {
   const currentVersion = game.settings.get("ffxiv", "itemMigrationVersion");
+  if (!force && !currentVersion && isNewWorld()) {
+    await game.settings.set(
+      "ffxiv",
+      "itemMigrationVersion",
+      ITEM_DATA_MIGRATION_VERSION,
+    );
+    debugLog("FFXIV | Initialized item data version for new world.");
+    return;
+  }
   if (!force && currentVersion === ITEM_DATA_MIGRATION_VERSION) return;
   const parsedMigrationVersion = Number.parseInt(currentVersion, 10);
   const migrationVersion = Number.isFinite(parsedMigrationVersion)
@@ -436,107 +589,109 @@ async function _migrateItemDataStructureInternal({ force = false } = {}) {
       2,
       "FFXIV.Notifications.ItemMigrationProgressStarting",
     );
-    if (migrationVersion <= 15) {
-      await refreshSceneActorStatusEffectsForLegacyIcons();
+    if (force || migrationVersion <= 21) {
+      if (migrationVersion <= 15) {
+        await refreshSceneActorStatusEffectsForLegacyIcons();
+      }
+      await migrateLegacyPetTraits({
+        includeWorld: false,
+        includeCompendiums: true,
+      });
+      reportPhase("FFXIV.Notifications.ItemMigrationPhaseShopTierStart");
+      showMigrationProgress(
+        10,
+        "FFXIV.Notifications.ItemMigrationPhaseShopTierStart",
+      );
+      const shopTierStats = await migrateLegacyShopTiers();
+      reportPhase(
+        "FFXIV.Notifications.ItemMigrationPhaseShopTierDone",
+        shopTierStats,
+      );
+      showMigrationProgress(
+        30,
+        "FFXIV.Notifications.ItemMigrationPhaseShopTierDone",
+        shopTierStats,
+      );
+
+      reportPhase("FFXIV.Notifications.ItemMigrationPhaseFormulaStart");
+      showMigrationProgress(
+        35,
+        "FFXIV.Notifications.ItemMigrationPhaseFormulaStart",
+      );
+      const formulaStats = await migrateActionFormulaStructure();
+      reportPhase(
+        "FFXIV.Notifications.ItemMigrationPhaseFormulaDone",
+        formulaStats,
+      );
+      showMigrationProgress(
+        55,
+        "FFXIV.Notifications.ItemMigrationPhaseFormulaDone",
+        formulaStats,
+      );
+
+      reportPhase("FFXIV.Notifications.ItemMigrationPhaseHpCostStart");
+      showMigrationProgress(
+        60,
+        "FFXIV.Notifications.ItemMigrationPhaseHpCostStart",
+      );
+      const hpCostStats = await migrateAbilityHpCosts();
+      reportPhase(
+        "FFXIV.Notifications.ItemMigrationPhaseHpCostDone",
+        hpCostStats,
+      );
+      showMigrationProgress(
+        75,
+        "FFXIV.Notifications.ItemMigrationPhaseHpCostDone",
+        hpCostStats,
+      );
+
+      reportPhase("FFXIV.Notifications.ItemMigrationPhaseTagStart");
+      showMigrationProgress(
+        77,
+        "FFXIV.Notifications.ItemMigrationPhaseTagStart",
+      );
+      const tagStats = await migrateCanonicalItemTags();
+      reportPhase("FFXIV.Notifications.ItemMigrationPhaseTagDone", tagStats);
+      showMigrationProgress(
+        79,
+        "FFXIV.Notifications.ItemMigrationPhaseTagDone",
+        tagStats,
+      );
+
+      reportPhase("FFXIV.Notifications.ItemMigrationPhaseAbilityTypeStart");
+      showMigrationProgress(
+        80,
+        "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeStart",
+      );
+      const abilityTypeStats = await migrateAbilityItemTypes({
+        onProgress: ({ current, total, itemName }) => {
+          const phaseStart = 0;
+          const phaseEnd = 99;
+          const phaseRange = phaseEnd - phaseStart;
+          const stepPct = total > 0 ? current / total : 1;
+          const pct = Math.floor(phaseStart + phaseRange * stepPct);
+
+          showMigrationProgress(
+            pct,
+            "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeProgress",
+            {
+              current,
+              total,
+              itemName,
+            },
+          );
+        },
+      });
+      reportPhase(
+        "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeDone",
+        abilityTypeStats,
+      );
+      showMigrationProgress(
+        99,
+        "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeDone",
+        abilityTypeStats,
+      );
     }
-    await migrateLegacyPetTraits({
-      includeWorld: false,
-      includeCompendiums: true,
-    });
-    reportPhase("FFXIV.Notifications.ItemMigrationPhaseShopTierStart");
-    showMigrationProgress(
-      10,
-      "FFXIV.Notifications.ItemMigrationPhaseShopTierStart",
-    );
-    const shopTierStats = await migrateLegacyShopTiers();
-    reportPhase(
-      "FFXIV.Notifications.ItemMigrationPhaseShopTierDone",
-      shopTierStats,
-    );
-    showMigrationProgress(
-      30,
-      "FFXIV.Notifications.ItemMigrationPhaseShopTierDone",
-      shopTierStats,
-    );
-
-    reportPhase("FFXIV.Notifications.ItemMigrationPhaseFormulaStart");
-    showMigrationProgress(
-      35,
-      "FFXIV.Notifications.ItemMigrationPhaseFormulaStart",
-    );
-    const formulaStats = await migrateActionFormulaStructure();
-    reportPhase(
-      "FFXIV.Notifications.ItemMigrationPhaseFormulaDone",
-      formulaStats,
-    );
-    showMigrationProgress(
-      55,
-      "FFXIV.Notifications.ItemMigrationPhaseFormulaDone",
-      formulaStats,
-    );
-
-    reportPhase("FFXIV.Notifications.ItemMigrationPhaseHpCostStart");
-    showMigrationProgress(
-      60,
-      "FFXIV.Notifications.ItemMigrationPhaseHpCostStart",
-    );
-    const hpCostStats = await migrateAbilityHpCosts();
-    reportPhase(
-      "FFXIV.Notifications.ItemMigrationPhaseHpCostDone",
-      hpCostStats,
-    );
-    showMigrationProgress(
-      75,
-      "FFXIV.Notifications.ItemMigrationPhaseHpCostDone",
-      hpCostStats,
-    );
-
-    reportPhase("FFXIV.Notifications.ItemMigrationPhaseTagStart");
-    showMigrationProgress(
-      77,
-      "FFXIV.Notifications.ItemMigrationPhaseTagStart",
-    );
-    const tagStats = await migrateCanonicalItemTags();
-    reportPhase("FFXIV.Notifications.ItemMigrationPhaseTagDone", tagStats);
-    showMigrationProgress(
-      79,
-      "FFXIV.Notifications.ItemMigrationPhaseTagDone",
-      tagStats,
-    );
-
-    reportPhase("FFXIV.Notifications.ItemMigrationPhaseAbilityTypeStart");
-    showMigrationProgress(
-      80,
-      "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeStart",
-    );
-    const abilityTypeStats = await migrateAbilityItemTypes({
-      onProgress: ({ current, total, itemName }) => {
-        const phaseStart = 0;
-        const phaseEnd = 99;
-        const phaseRange = phaseEnd - phaseStart;
-        const stepPct = total > 0 ? current / total : 1;
-        const pct = Math.floor(phaseStart + phaseRange * stepPct);
-
-        showMigrationProgress(
-          pct,
-          "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeProgress",
-          {
-            current,
-            total,
-            itemName,
-          },
-        );
-      },
-    });
-    reportPhase(
-      "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeDone",
-      abilityTypeStats,
-    );
-    showMigrationProgress(
-      99,
-      "FFXIV.Notifications.ItemMigrationPhaseAbilityTypeDone",
-      abilityTypeStats,
-    );
 
     if (migrationVersion <= 21) {
       reportPhase("FFXIV.Notifications.ItemMigrationPhaseComboStart");
@@ -569,6 +724,11 @@ async function _migrateItemDataStructureInternal({ force = false } = {}) {
         "FFXIV.Notifications.ItemMigrationPhaseLevelFieldDone",
         levelFieldStats,
       );
+    }
+
+    if (force || migrationVersion <= 23) {
+      const checkStats = await migrateCanonicalCheckValues();
+      debugLog("FFXIV | Normalized ability check values.", checkStats);
     }
 
     await game.settings.set(

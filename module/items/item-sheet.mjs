@@ -1430,8 +1430,7 @@ export class FFXIVItemSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
   }
 
   _hasCheck(check) {
-    const none = game.i18n.localize("FFXIV.None");
-    return Boolean(check) && check !== "FFXIV.None" && check !== none;
+    return Boolean(check) && !["FFXIV.None", "None", "Aucun"].includes(check);
   }
 
   _hasSummonActorSupport() {

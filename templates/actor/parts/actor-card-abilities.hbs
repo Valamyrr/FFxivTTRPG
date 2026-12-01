@@ -56,7 +56,7 @@
       </div>
     {{/if}}
     {{#if system.check }}
-      {{#if (not (eq system.check (localize "FFXIV.None"))) }}
+      {{#if (and (not (eq system.check "FFXIV.None")) (not (eq system.check "None")) (not (eq system.check "Aucun"))) }}
         <div class="detail">
           <strong>{{localize "FFXIV.Abilities.Check"}}:</strong> {{localize system.check}}
         </div>
